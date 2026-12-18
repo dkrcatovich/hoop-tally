@@ -1,6 +1,6 @@
 // Offline support: cache the app files so it works without a connection once installed.
 // Bump VERSION whenever you change a file so players get the update.
-const VERSION = 'hoop-tally-v2';
+const VERSION = 'hoop-tally-v3';
 const FILES = [
   './',
   'index.html',

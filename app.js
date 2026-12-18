@@ -226,7 +226,7 @@ function gameHTML() {
 function chip(p, b, where) {
   const l = b.lines[p.id];
   return `<div class="chip ${selected === p.id ? 'sel' : ''}" data-drag="${p.id}" data-pid="${p.id}" data-where="${where}">
-    <span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}</span>${l.pts ? `<span class="mini">${l.pts}</span>` : ''}
+    <span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}</span>${onFire(l) ? '<span class="mini">🔥</span>' : ''}${l.pts ? `<span class="mini">${l.pts}</span>` : ''}
   </div>`;
 }
 
@@ -252,9 +252,11 @@ function courtHTML(g, b) {
     if (l.reb) bits.push(`${l.reb} reb`);
     if (l.tof) bits.push(`${l.tof} tof`);
     if (l.to) bits.push(`${l.to} to`);
-    return `<div class="pcard" data-pid="${pid}">
+    const hot = onFire(l);
+    return `<div class="pcard ${hot ? 'fire' : ''}" data-pid="${pid}">
+      ${hot ? '<div class="flames" aria-hidden="true"></div>' : ''}
       <div class="phead ${selected === pid ? 'sel' : ''}" data-drag="${pid}" data-where="floor">
-        <span class="grip">⠿</span><span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}</span>
+        <span class="grip">⠿</span><span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}${hot ? ` <span class="hot" title="${l.streak} straight makes">🔥${l.streak}</span>` : ''}</span>
         <span class="line">${bits.join(' · ')}</span><span class="pm ${l.pm > 0 ? 'pos' : l.pm < 0 ? 'neg' : ''}">${pmText(l.pm)}</span>
       </div>
       <div class="btns">${btns}</div>

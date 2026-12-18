@@ -39,4 +39,13 @@ assert.strictEqual(b.lines.e.tieup, 1);
 assert.strictEqual(b.team.pts, 6);
 assert.strictEqual(b.team.pm, 1);
 assert.deepStrictEqual(runningScores(g).at(-1), [6, 5]);
+// On fire: 3 made field goals in a row; FTs neither count nor break it; a miss ends it.
+const fireGame = (types) => ({ players, events: types.map((type) => ({ type, pid: 'a', floor: five })) });
+const fire = (types) => require('../stats.js').onFire(boxScore(fireGame(types)).lines.a);
+assert.strictEqual(fire(['paint_make', 'out_make']), false);
+assert.strictEqual(fire(['paint_make', 'out_make', 'three_make']), true);
+assert.strictEqual(fire(['paint_make', 'ft_miss', 'out_make', 'ft_make', 'three_make']), true);
+assert.strictEqual(fire(['paint_make', 'out_make', 'three_make', 'paint_miss']), false);
+assert.strictEqual(fire(['paint_miss', 'paint_make', 'paint_make', 'paint_make', 'reb']), true);
+assert.strictEqual(b.lines.b.streak, 0, 'miss after make resets');
 console.log('All box-score checks passed.');

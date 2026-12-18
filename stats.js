@@ -29,6 +29,7 @@ function emptyLine() {
     paint: [0, 0], out: [0, 0], three: [0, 0], ft: [0, 0], // [made, attempted]
     reb: 0, tieup: 0, to: 0, tof: 0,
     pm: 0, // plus/minus
+    streak: 0, // made field goals in a row (free throws don't count or break it)
   };
 }
 
@@ -47,6 +48,7 @@ function applyStat(line, type) {
     const pair = line[s.shot];
     pair[1] += 1;
     if (s.kind === 'make') { pair[0] += 1; line.pts += s.pts; }
+    if (s.shot !== 'ft') line.streak = s.kind === 'make' ? line.streak + 1 : 0;
     // "Outside" means every shot outside the paint, so 3-pointers count there too.
     if (s.shot === 'three') {
       line.out[1] += 1;
@@ -93,10 +95,14 @@ function runningScores(game) {
   });
 }
 
+// "On fire": three or more made field goals in a row, until the next miss.
+const FIRE_STREAK = 3;
+function onFire(line) { return line.streak >= FIRE_STREAK; }
+
 function pct(pair) {
   return pair[1] ? Math.round((100 * pair[0]) / pair[1]) + '%' : '';
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { STATS, BUTTONS, boxScore, runningScores, eventPoints, emptyLine, pct };
+  module.exports = { STATS, BUTTONS, boxScore, runningScores, eventPoints, emptyLine, pct, onFire };
 }
