@@ -16,6 +16,7 @@ const g = {
     { type: 'ft_miss', pid: 'f', floor: ['f', 'b', 'c', 'd', 'e'] },
     { type: 'opp', pts: 3, floor: ['f', 'b', 'c', 'd', 'e'] },       // 6-5
     { type: 'reb', pid: 'c', floor: ['f', 'b', 'c', 'd', 'e'] },
+    { type: 'ast', pid: 'c', floor: ['f', 'b', 'c', 'd', 'e'] },
     { type: 'tof', pid: 'c', floor: ['f', 'b', 'c', 'd', 'e'] },
     { type: 'to', pid: 'd', floor: ['f', 'b', 'c', 'd', 'e'] },
     { type: 'tieup', pid: 'e', floor: ['f', 'b', 'c', 'd', 'e'] },
@@ -33,6 +34,8 @@ assert.strictEqual(b.lines.a.pm, 5 - 2, 'a was on for 5-2');
 assert.strictEqual(b.lines.f.pm, 1 - 3, 'f was on for 1-3');
 assert.strictEqual(b.lines.b.pm, 6 - 5);
 assert.strictEqual(b.lines.c.reb, 1);
+assert.strictEqual(b.lines.c.ast, 1);
+assert.strictEqual(b.team.ast, 1);
 assert.strictEqual(b.lines.c.tof, 1);
 assert.strictEqual(b.lines.d.to, 1);
 assert.strictEqual(b.lines.e.tieup, 1);

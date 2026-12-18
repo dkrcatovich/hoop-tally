@@ -18,37 +18,38 @@ Then open http://localhost:8774 on the Mac, or the phone address it prints
 
 ## How it works
 
-- **Roster**: team name plus players (number and name). Each new game copies the roster,
+- **Teams**: add as many as you like, each with its own roster and games. A team is kept
+  on this device, or shared (signed in) so other coaches can use it.
+- **New game**: pick the team and type the opponent. Each game copies the team's roster,
   so later roster changes never alter old games.
-- **Game screen**: the bench (everyone not playing) sits at the top, the floor (up to 5)
-  below. Drag a bench player onto the floor or onto a floor player to swap them; drag a
-  floor player's name bar back to the bench to sub out. Tapping works too: tap one player,
-  then tap where they should go.
+- **Game screen**: the bench sits at the top, the floor (up to 5) below. Drag a bench player
+  onto the floor or onto a floor player to swap them; drag a floor player's name bar back to
+  the bench to sub out. Tapping works too: tap one player, then tap where they should go.
 - **Stat buttons** on each floor player: Paint make/miss (2), Outside make/miss (2),
-  3PT make/miss (3), FT make/miss (1), Rebound, Tie-up, Turnover, Turnover forced.
+  3PT make/miss (3), FT (opens Make / Miss), Rebound, Assist, Tie-up, Turnover, TO forced.
+- **On fire**: 3+ made field goals in a row lights the player's card up until the next miss.
 - **Opponent scored +1/+2/+3** keeps their score, which drives plus/minus.
-- **+/-** is computed, never entered: every scoring event remembers who was on the floor,
-  and each of them gets +points (ours) or -points (theirs).
-- **Undo** removes the last action (stats, opponent points, or a substitution).
-  The Log tab lists everything with a running score; any stat can be deleted there.
-- **Box score**: Out counts every shot outside the paint, 3s included. Share sends it as
-  text (Android share sheet, or copies to the clipboard).
-- **Back up / Restore** on the home screen saves all data to a JSON file and loads it back.
+- **+/-** is computed, never entered: every scoring event remembers who was on the floor.
+- **Undo** removes your last action. The Log tab lists everything with a running score.
+- **Box score**: Out counts every shot outside the paint, 3s included. Share sends it as text.
+- **Back up / Restore** on the home screen saves this device's teams to a JSON file.
 
 ## Shared teams (Firebase)
 
 Uses the same Firebase project as Card Table (`dk-games-a342c`).
 
-- Only emails in the `approved` collection (Firebase console) can **create** a team.
-- The team's creator adds or removes coach emails in Roster > Coaches. Coaches don't need
-  to be approved; being on a team's list is enough to read and log for that team.
+- Only emails in the `approved` collection (Firebase console) can **create or share** a team.
+- Each team has its own coach list, with a level per coach: **Admin** (roster, coaches,
+  stats, delete games), **Scorer** (stats, start games), **Viewer** (read only). Coaches
+  don't need to be approved; being on a team's list is enough. The creator is always an
+  Admin and is the only one who can delete the team.
 - Undo takes back your own last tap, never another coach's.
 - Security rules are in `firestore.rules`. That file covers **all** the games in the
   Firebase project, so paste the whole file into Firestore > Rules and Publish.
 
 Firestore layout:
 
-    hoopTeams/{teamId}                          name, owner, coaches [emails], players
+    hoopTeams/{teamId}                          name, owner, ownerEmail, coaches, roles, players
     hoopTeams/{teamId}/games/{gameId}           opponent, date, players, floor, score
     hoopTeams/{teamId}/games/{gameId}/events/{id}   one tap each
 

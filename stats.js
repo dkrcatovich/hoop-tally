@@ -12,22 +12,24 @@ const STATS = {
   ft_make:    { label: 'FT', kind: 'make', pts: 1, shot: 'ft' },
   ft_miss:    { label: 'FT', kind: 'miss', shot: 'ft' },
   reb:        { label: 'Rebound', short: 'REB', kind: 'count' },
+  ast:        { label: 'Assist', short: 'AST', kind: 'count' },
   tieup:      { label: 'Tie-up', short: 'TIE', kind: 'count' },
   to:         { label: 'Turnover', short: 'TO', kind: 'count' },
   tof:        { label: 'TO forced', short: 'TOF', kind: 'count' },
 };
 
-// Order of buttons on each player card (two rows of six).
+// Order of buttons on each player card (two rows of six). 'ft' is one button that
+// opens a Make / Miss choice, since free throws aren't a rush.
 const BUTTONS = [
   'paint_make', 'paint_miss', 'out_make', 'out_miss', 'three_make', 'three_miss',
-  'ft_make', 'ft_miss', 'reb', 'tieup', 'to', 'tof',
+  'ft', 'reb', 'ast', 'tieup', 'to', 'tof',
 ];
 
 function emptyLine() {
   return {
     pts: 0,
     paint: [0, 0], out: [0, 0], three: [0, 0], ft: [0, 0], // [made, attempted]
-    reb: 0, tieup: 0, to: 0, tof: 0,
+    reb: 0, ast: 0, tieup: 0, to: 0, tof: 0,
     pm: 0, // plus/minus
     streak: 0, // made field goals in a row (free throws don't count or break it)
   };

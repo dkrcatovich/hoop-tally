@@ -219,3 +219,32 @@ h1, h2 { margin: 8px 0; }
 .pcard.fire .phead .pm.pos { color: #0b4d22; }
 .pcard.fire .phead .pm.neg { color: #6b0d0d; }
 .pcard.fire .btns { background: transparent; }
+
+/* ----- Teams ----- */
+.badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 8px; background: var(--panel2); color: var(--dim); margin-right: 4px; }
+.badge.shared { background: #1f4a33; color: #9fe8bf; }
+.addteam, .addcoach { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.addteam input[name=name], .addcoach input[type=email] { flex: 1 1 180px; }
+.newgame { flex-wrap: wrap; }
+.newgame input[name=opp] { flex: 1 1 140px; }
+.newgame .for { font-weight: 700; color: var(--orange); }
+select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid #44506a; border-radius: 10px; padding: 10px 8px; }
+.coaches select { padding: 6px; font-size: 14px; }
+.lvl { color: var(--dim); font-weight: 600; font-size: 14px; }
+.rrow.ro { padding: 6px 2px; border-bottom: 1px solid #2f3848; gap: 12px; }
+.rrow.ro .num { width: auto; min-width: 2em; color: var(--orange); font-weight: 800; text-align: right; }
+.viewonly { font-size: 12px; color: var(--dim); border: 1px solid #44506a; border-radius: 8px; padding: 4px 8px; }
+.danger { margin-top: 30px; text-align: center; }
+.danger .link { color: #f08a8c; }
+.home .sect:first-of-type { margin-top: 6px; }
+
+/* Free-throw button and its Make / Miss pop-up */
+.st.ft { background: #6b5a2a; }
+.ftpop {
+  position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 3;
+  display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 8px; align-items: center;
+  padding: 10px; border-radius: 12px; background: #11161ffa; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+  border: 2px solid #c9a24a;
+}
+.ftpop > span { font-weight: 700; color: #f3dca0; padding: 0 4px; }
+.ftpop .st { min-height: 52px; font-size: 17px; }

@@ -33,32 +33,42 @@ service cloud.firestore {
     }
 
     // ---------- Hoop Tally: shared basketball teams ----------
-    // A team lists its coaches by email. Any coach can read and log everything for the team.
-    // Only approved emails can create a team; only the team's creator (owner) can change
-    // the coach list or delete the team.
-    function isCoach(team) { return signedIn() && myEmail() in team.coaches; }
-    function coachOf(teamId) {
-      return isCoach(get(/databases/$(database)/documents/hoopTeams/$(teamId)).data);
+    // A team has coaches (emails) and an access level for each in `roles`:
+    //   admin: edit roster and coach list, log stats, delete games
+    //   scorer: log stats, start games      viewer: read only
+    // Only approved emails can create a team. The creator (owner) is always an admin,
+    // can't be removed, and is the only one who can delete the team.
+    function isMember(team) { return signedIn() && myEmail() in team.coaches; }
+    function level(team) { return team.get('roles', {}).get(myEmail(), ''); }
+    function isOwner(team) { return signedIn() && request.auth.uid == team.owner; }
+    function isAdmin(team) { return isOwner(team) || (isMember(team) && level(team) == 'admin'); }
+    function canScore(team) { return isAdmin(team) || (isMember(team) && level(team) == 'scorer'); }
+    function teamDoc(teamId) { return get(/databases/$(database)/documents/hoopTeams/$(teamId)).data; }
+    function validTeam(t) {
+      return t.coaches is list && t.coaches.size() <= 30
+        && t.roles is map && t.roles.keys().hasAll(t.coaches) && t.coaches.hasAll(t.roles.keys())
+        && t.ownerEmail in t.coaches && t.roles[t.ownerEmail] == 'admin';
     }
 
     match /hoopTeams/{teamId} {
-      allow read: if isCoach(resource.data);
+      allow read: if isMember(resource.data);
       allow create: if approved()
         && request.resource.data.owner == request.auth.uid
-        && myEmail() in request.resource.data.coaches
-        && request.resource.data.coaches is list
-        && request.resource.data.coaches.size() <= 30;
-      allow update: if isCoach(resource.data)
+        && request.resource.data.ownerEmail == myEmail()
+        && validTeam(request.resource.data);
+      allow update: if isAdmin(resource.data)
         && request.resource.data.owner == resource.data.owner
-        && request.resource.data.coaches.size() <= 30
-        && (request.auth.uid == resource.data.owner
-            || request.resource.data.coaches == resource.data.coaches);
-      allow delete: if signedIn() && request.auth.uid == resource.data.owner;
+        && (request.resource.data.ownerEmail == resource.data.get('ownerEmail', request.resource.data.ownerEmail))
+        && validTeam(request.resource.data);
+      allow delete: if isOwner(resource.data);
 
       match /games/{gameId} {
-        allow read, write: if coachOf(teamId);
+        allow read: if isMember(teamDoc(teamId));
+        allow create, update: if canScore(teamDoc(teamId));
+        allow delete: if isAdmin(teamDoc(teamId));
         match /events/{eventId} {
-          allow read, write: if coachOf(teamId);
+          allow read: if isMember(teamDoc(teamId));
+          allow write: if canScore(teamDoc(teamId));
         }
       }
     }

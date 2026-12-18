@@ -1,64 +1,100 @@
 // Hoop Tally: screens, saving, and drag-to-sub. The stat math lives in stats.js,
 // shared teams (Firebase) in cloud.js.
 //
-// How it fits together (Python analogy): D() returns one big dict {team, games}, and each
-// render*() function rebuilds part of the page from it, like a template re-render.
-// That dict is either this device's own data (json.dumps'd into localStorage), or, when
-// signed in with a shared team picked, a live copy of the team in Firestore.
-// Every change goes through S(), the matching "store" for whichever one is active,
-// so the screens don't care where the data lives.
+// How it fits together (Python analogy): there is a list of teams, each with its own roster
+// and games, and each render*() function rebuilds part of the page from it, like a template
+// re-render. A team is either kept on this device (json.dumps'd into localStorage) or shared
+// (a live copy from Firestore). Every change goes through S(team), the matching "store" for
+// where that team lives, so the screens don't care which kind it is.
 
 const KEY = 'hoopTally.v1';
 const FLOOR_MAX = 5;
+const LEVEL_NAMES = { admin: 'Admin', scorer: 'Scorer', viewer: 'Viewer' };
+const LEVEL_HELP = {
+  admin: 'edits roster and coaches, logs stats',
+  scorer: 'logs stats and starts games',
+  viewer: 'sees games and box scores only',
+};
 const $ = (sel) => document.querySelector(sel);
 
 let local = load();
-const D = () => Cloud.data || local;
-const isCloud = () => !!Cloud.data;
-let view = { screen: 'home', gameId: null, tab: 'court' };
+let view = { screen: 'home', teamId: null, gameId: null, tab: 'court' };
 let selected = null; // player picked by tapping (the no-drag way to sub)
+let ftFor = null;    // player whose free-throw Make/Miss choice is open
 
+// Device data: { teams: [{id, name, players}], games: [{..., teamId}] }
 function load() {
-  try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.team && d.games) {
-      for (const g of d.games) for (const ev of g.events) if (!ev.id) ev.id = eid();
-      return d;
-    }
-  } catch (e) { /* fall through to a fresh start */ }
-  return { team: { name: 'My Team', players: [] }, games: [] };
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* start fresh */ }
+  if (d && d.team && !d.teams) {
+    // Older single-team format: turn it into a one-team list.
+    const t = { id: uid(), name: d.team.name, players: d.team.players };
+    const keep = t.players.length || d.games.length;
+    d = { teams: keep ? [t] : [], games: d.games.map((g) => ({ ...g, teamId: t.id })) };
+  }
+  if (!d || !Array.isArray(d.teams)) d = { teams: [], games: [] };
+  for (const g of d.games) for (const ev of g.events) if (!ev.id) ev.id = eid();
+  return d;
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(local)); }
 function uid() { return Math.random().toString(36).slice(2, 9); }
 function eid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
-// The on-device store. Cloud.store has the same functions but writes to Firestore.
-const localStore = {
-  setTeamName(name) { local.team.name = name; save(); },
-  setPlayers(players) { local.team.players = players; save(); },
-  newGame(g) { local.games.push(g); save(); },
-  deleteGame(id) { local.games = local.games.filter((x) => x.id !== id); save(); },
-  addEvent(g, ev) { g.events.push(ev); save(); },
-  removeEvent(g, ev) { g.events = g.events.filter((e) => e.id !== ev.id); save(); },
-  setFloor(g, floor) { g.floor = floor; save(); },
-};
-const S = () => (isCloud() ? Cloud.store : localStore);
+// ---------- Teams and where they live ----------
+
+function deviceTeams() {
+  return local.teams.map((t) => ({
+    ...t, cloud: false, role: 'admin', games: local.games.filter((g) => g.teamId === t.id),
+  }));
+}
+function allTeams() {
+  return [...Cloud.teams, ...deviceTeams().sort((a, b) => a.name.localeCompare(b.name))];
+}
+function teamById(id) { return allTeams().find((t) => t.id === id); }
+function team() { return teamById(view.teamId); }
+function game() { const t = team(); return t && t.games.find((g) => g.id === view.gameId); }
+const canScore = (t) => t && (t.role === 'admin' || t.role === 'scorer');
+const isAdmin = (t) => t && t.role === 'admin';
+
+// The on-device store for one team. Cloud.store(teamId) has the same functions for Firestore.
+function deviceStore(tid) {
+  const t = () => local.teams.find((x) => x.id === tid);
+  const g = (id) => local.games.find((x) => x.id === id);
+  return {
+    setTeamName(name) { t().name = name; save(); },
+    setPlayers(players) { t().players = players; save(); },
+    addPlayer(p) { t().players.push(p); save(); },
+    removePlayer(p) { t().players = t().players.filter((x) => x.id !== p.id); save(); },
+    newGame(game) { local.games.push({ ...game, teamId: tid }); save(); },
+    deleteGame(id) { local.games = local.games.filter((x) => x.id !== id); save(); },
+    addEvent(game, ev) { g(game.id).events.push(ev); save(); },
+    removeEvent(game, ev) { const x = g(game.id); x.events = x.events.filter((e) => e.id !== ev.id); save(); },
+    setFloor(game, floor) { g(game.id).floor = floor; save(); },
+    deleteTeam() {
+      local.teams = local.teams.filter((x) => x.id !== tid);
+      local.games = local.games.filter((x) => x.teamId !== tid);
+      save();
+    },
+  };
+}
+const S = (t = team()) => (t.cloud ? Cloud.store(t.id) : deviceStore(t.id));
+
 const evs = (g) => g.events || [];
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function game() { return D().games.find((g) => g.id === view.gameId); }
 function player(g, pid) { return g.players.find((p) => p.id === pid); }
 function byNumber(a, b) { return (parseInt(a.num, 10) || 999) - (parseInt(b.num, 10) || 999) || a.name.localeCompare(b.name); }
 function pmText(n) { return n > 0 ? '+' + n : String(n); }
 function go(screen, extra = {}) {
   view = { ...view, screen, ...extra };
   selected = null;
-  Cloud.watchGame(screen === 'game' ? view.gameId : null);
+  const t = team();
+  Cloud.watchGame(screen === 'game' && t && t.cloud ? t.id : null, view.gameId);
   render();
   window.scrollTo(0, 0);
 }
-// Score for the games list: shared games keep a running total so we needn't load every event.
+// Score for game lists: shared games keep a running total so we needn't load every tap.
 function scoreOf(g) {
   if (g.score && !g.events) return g.score;
   const b = boxScore(g);
@@ -69,95 +105,161 @@ function scoreOf(g) {
 
 function render() {
   const app = $('#app');
+  const kept = keepTyping(app);
   if (view.screen === 'account') app.innerHTML = accountHTML();
-  else if (Cloud.waiting || Cloud.state === 'loading') app.innerHTML = '<p class="hint pad center">Loading team…</p>';
-  else if (view.screen === 'roster') app.innerHTML = rosterHTML();
-  else if (view.screen === 'game' && game()) app.innerHTML = gameHTML();
+  else if (Cloud.state === 'loading' || (Cloud.user && !Cloud.teamsLoaded && view.screen !== 'home')) {
+    app.innerHTML = '<p class="hint pad center">Loading teams…</p>';
+  } else if (view.screen === 'team' && team()) app.innerHTML = teamHTML(team());
+  else if (view.screen === 'game' && team()) app.innerHTML = game() ? gameHTML() : '<p class="hint pad center">Loading game…</p>';
   else { view.screen = 'home'; app.innerHTML = homeHTML(); }
+  kept();
   showFlash();
 }
 
-// Shared data can change at any moment (another coach). Re-render, except while you're
-// typing in a box, which a re-render would wipe; then wait until you leave the box.
-let pendingRender = false;
-function remoteChanged() {
-  const a = document.activeElement;
-  if (a && a.matches('#app input') && view.screen !== 'game') { pendingRender = true; return; }
-  render();
+// Shared data can change at any moment (another coach), which re-renders the page.
+// So that doesn't wipe what you're typing, remember every text box that differs from what
+// the page drew (and which one has the cursor), then put it back after the re-render.
+function keepTyping(app) {
+  const key = (el) => {
+    const form = el.closest('[data-form]');
+    if (form && el.name) return `${form.dataset.form}|${el.name}`;
+    const row = el.closest('[data-id]');
+    if (el.dataset.field) return `${row ? row.dataset.id : ''}|${el.dataset.field}`;
+    return null;
+  };
+  const saved = [];
+  let focus = null;
+  app.querySelectorAll('input:not([type=checkbox]):not([type=file]):not([type=hidden])').forEach((el) => {
+    const k = key(el);
+    if (!k) return;
+    const active = el === document.activeElement;
+    if (active || el.value !== el.defaultValue) saved.push([k, el.value]);
+    if (active) focus = { k, start: el.selectionStart, end: el.selectionEnd };
+  });
+  return () => {
+    if (!saved.length) return;
+    const byKey = new Map();
+    app.querySelectorAll('input').forEach((el) => { const k = key(el); if (k) byKey.set(k, el); });
+    for (const [k, v] of saved) { const el = byKey.get(k); if (el) el.value = v; }
+    const el = focus && byKey.get(focus.k);
+    if (el) { el.focus(); try { el.setSelectionRange(focus.start, focus.end); } catch (e) { /* number fields */ } }
+  };
 }
-document.addEventListener('focusout', () => {
-  if (pendingRender) { pendingRender = false; setTimeout(render, 250); }
-});
+const remoteChanged = () => render();
+
+function where(t) {
+  return t.cloud ? `<span class="badge shared">Shared · ${LEVEL_NAMES[t.role]}</span>` : '<span class="badge">This device</span>';
+}
+
+function gameRow(t, g, showTeam) {
+  const b = scoreOf(g);
+  const res = b.us > b.opp ? 'W' : b.us < b.opp ? 'L' : 'T';
+  return `<li class="gamerow">
+    <button class="open" data-act="open" data-team="${t.id}" data-id="${g.id}">
+      <span class="vs">${showTeam ? `${esc(t.name)} ` : ''}vs ${esc(g.opponent)}</span>
+      <span class="when">${esc(g.date)}</span>
+      <span class="res res-${res}">${b.us}–${b.opp} ${b.us || b.opp ? res : ''}</span>
+    </button>
+    ${isAdmin(t) ? `<button class="del" data-act="delgame" data-team="${t.id}" data-id="${g.id}" title="Delete game">✕</button>` : ''}
+  </li>`;
+}
 
 function homeHTML() {
-  const data = D();
-  const n = data.team.players.length;
-  const games = [...data.games].sort((a, b) => b.created - a.created);
-  const rows = games.map((g) => {
-    const b = scoreOf(g);
-    const res = b.us > b.opp ? 'W' : b.us < b.opp ? 'L' : 'T';
-    return `<li class="gamerow">
-      <button class="open" data-act="open" data-id="${g.id}">
-        <span class="vs">vs ${esc(g.opponent)}</span>
-        <span class="when">${esc(g.date)}</span>
-        <span class="res res-${res}">${b.us}–${b.opp} ${b.us || b.opp ? res : ''}</span>
-      </button>
-      <button class="del" data-act="delgame" data-id="${g.id}" title="Delete game">✕</button>
-    </li>`;
-  }).join('');
+  const teams = allTeams();
+  const scorable = teams.filter((t) => canScore(t) && t.players.length);
+  const lastTeam = localStorage.getItem('hoop-tally-last-team');
+  const teamRows = teams.map((t) => `<li><button class="teamopt" data-act="team" data-id="${t.id}">
+      <b>${esc(t.name)}</b><span>${where(t)} ${t.players.length} player${t.players.length === 1 ? '' : 's'} · ${t.games.length} game${t.games.length === 1 ? '' : 's'}</span></button></li>`).join('');
+  const games = teams.flatMap((t) => t.games.map((g) => ({ t, g }))).sort((a, b) => b.g.created - a.g.created);
+  const loadingTeams = Cloud.user && !Cloud.teamsLoaded;
   return `<section class="home">
     <h1>Hoop Tally</h1>
-    <p class="team">${esc(data.team.name)}</p>
-    <button class="acct" data-act="account">${isCloud()
-      ? `<span class="dot on"></span>Shared team · ${esc(Cloud.email)}`
-      : '<span class="dot"></span>This device only · <u>Share with coaches</u>'}</button>
-    <button class="big" data-act="roster">Roster (${n} player${n === 1 ? '' : 's'})</button>
-    <form class="newgame" data-form="newgame">
-      <input name="opp" placeholder="Opponent" autocomplete="off" maxlength="30">
-      <button class="big primary" ${n ? '' : 'disabled'}>New game</button>
+    <button class="acct" data-act="account">${Cloud.user
+      ? `<span class="dot on"></span>Signed in · ${esc(Cloud.email)}`
+      : '<span class="dot"></span>Not signed in · <u>Share teams with coaches</u>'}</button>
+
+    <h2 class="sect">Teams</h2>
+    <ul class="teams">${teamRows}${loadingTeams ? '<li class="hint">Loading shared teams…</li>' : ''}</ul>
+    <form class="addteam" data-form="addteam">
+      <input name="name" placeholder="New team name" maxlength="30" autocomplete="off">
+      ${Cloud.user ? '<label class="chk"><input type="checkbox" name="shared" checked> Share with coaches</label>' : ''}
+      <button class="primary">Add team</button>
     </form>
-    ${n ? '' : '<p class="hint">Add your players to the roster first.</p>'}
-    ${rows ? `<h2>Games</h2><ul class="games">${rows}</ul>` : ''}
-    <div class="backup" ${isCloud() ? 'hidden' : ''}>
-      <button class="link" data-act="export">Back up all data</button>
+    ${teams.length || loadingTeams ? '' : '<p class="hint">Start by adding a team, then its players.</p>'}
+
+    ${scorable.length ? `<h2 class="sect">New game</h2>
+    <form class="newgame" data-form="newgame">
+      ${scorable.length > 1 ? `<select name="team">${scorable.map((t) => `<option value="${t.id}" ${t.id === lastTeam ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`
+        : `<input type="hidden" name="team" value="${scorable[0].id}"><span class="for">${esc(scorable[0].name)}</span>`}
+      <input name="opp" placeholder="Opponent" autocomplete="off" maxlength="30">
+      <button class="primary">Start</button>
+    </form>` : ''}
+
+    ${games.length ? `<h2 class="sect">Games</h2><ul class="games">${games.map(({ t, g }) => gameRow(t, g, teams.length > 1)).join('')}</ul>` : ''}
+    <div class="backup">
+      <button class="link" data-act="export">Back up this device's teams</button>
       <label class="link">Restore from backup<input type="file" accept=".json,application/json" data-act="import" hidden></label>
     </div>
   </section>`;
 }
 
-function rosterHTML() {
-  const data = D();
-  const rows = [...data.team.players].sort(byNumber).map((p) => `
+function teamHTML(t) {
+  const admin = isAdmin(t);
+  const rows = [...t.players].sort(byNumber).map((p) => admin ? `
     <li class="rrow" data-id="${p.id}">
       <input class="num" data-field="num" value="${esc(p.num)}" inputmode="numeric" maxlength="3" placeholder="#">
       <input class="nm" data-field="name" value="${esc(p.name)}" maxlength="24" placeholder="Name">
       <button class="del" data-act="delplayer" data-id="${p.id}" title="Remove">✕</button>
-    </li>`).join('');
+    </li>` : `<li class="rrow ro"><span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}</span></li>`).join('');
+  const games = [...t.games].sort((a, b) => b.created - a.created);
+  const canDeleteTeam = t.cloud ? t.owner === Cloud.uid : true;
   return `<section class="roster">
-    <header class="bar"><button class="back" data-act="home">‹ Done</button><h2>Roster</h2></header>
-    <label class="teamname">Team name <input data-field="teamname" value="${esc(data.team.name)}" maxlength="30"></label>
-    <ul class="rlist">${rows}</ul>
-    <form class="addp" data-form="addplayer">
+    <header class="bar"><button class="back" data-act="home">‹ Teams</button><h2>${esc(t.name)}</h2></header>
+    <p>${where(t)}</p>
+    ${admin ? `<label class="teamname">Team name <input data-field="teamname" value="${esc(t.name)}" maxlength="30"></label>` : ''}
+    <h2 class="sect">Roster</h2>
+    <ul class="rlist">${rows || '<li class="hint">No players yet.</li>'}</ul>
+    ${admin ? `<form class="addp" data-form="addplayer">
       <input name="num" class="num" inputmode="numeric" maxlength="3" placeholder="#">
       <input name="name" class="nm" maxlength="24" placeholder="Player name" autocomplete="off">
       <button class="primary">Add</button>
     </form>
-    <p class="hint">Changes here apply to new games. Games already started keep their own list.</p>
-    ${isCloud() ? coachesHTML() : ''}
+    <p class="hint">Changes here apply to new games. Games already started keep their own list.</p>` : ''}
+    ${t.cloud ? coachesHTML(t) : shareHTML(t)}
+    ${games.length ? `<h2 class="sect">Games</h2><ul class="games">${games.map((g) => gameRow(t, g, false)).join('')}</ul>` : ''}
+    ${canDeleteTeam ? `<div class="danger"><button class="link" data-act="delteam">Delete this team${t.cloud ? ' for everyone' : ''}</button></div>` : ''}
   </section>`;
 }
 
-function coachesHTML() {
-  const t = D().team;
-  const owner = Cloud.isOwner();
-  const rows = t.coaches.map((e) => `<li><span>${esc(e)}</span>${e === Cloud.email ? '<em>you</em>' : ''}${owner && e !== Cloud.email
-    ? `<button class="del" data-act="delcoach" data-email="${esc(e)}" title="Remove">✕</button>` : ''}</li>`).join('');
+function shareHTML(t) {
+  if (!Cloud.user) {
+    return `<h2 class="sect">Coaches</h2><p class="hint">This team is only on this device. <button class="link" data-act="account">Sign in</button> to share it, so other coaches can log stats and see its games.</p>`;
+  }
+  return `<h2 class="sect">Coaches</h2><p class="hint">This team is only on this device. Share it to add coaches; its players and ${t.games.length} game${t.games.length === 1 ? '' : 's'} move to the cloud.</p>
+    <button class="big primary" data-act="shareteam">Share this team</button>`;
+}
+
+function levelSelect(name, value, disabled) {
+  return `<select ${name} ${disabled ? 'disabled' : ''}>${Cloud.LEVELS.map((l) => `<option value="${l}" ${l === value ? 'selected' : ''}>${LEVEL_NAMES[l]}</option>`).join('')}</select>`;
+}
+
+function coachesHTML(t) {
+  const admin = isAdmin(t);
+  const roles = t.roles || {};
+  const rows = Object.keys(roles).sort().map((e) => {
+    const isOwner = e === t.ownerEmail;
+    const me = e === Cloud.email;
+    return `<li><span>${esc(e)}${me ? ' <em>you</em>' : ''}${isOwner ? ' <em>creator</em>' : ''}</span>
+      ${admin && !isOwner ? levelSelect(`data-role="${esc(e)}"`, roles[e]) : `<b class="lvl">${LEVEL_NAMES[roles[e]]}</b>`}
+      ${admin && !isOwner ? `<button class="del" data-act="delcoach" data-email="${esc(e)}" title="Remove">✕</button>` : ''}</li>`;
+  }).join('');
   return `<h2 class="sect">Coaches</h2>
-    <p class="hint">Everyone here can log stats and see every game of this team. They sign in with this email (Google or an email link).</p>
+    <p class="hint">Each coach signs in with this email (Google or an email link). ${Cloud.LEVELS.map((l) => `<b>${LEVEL_NAMES[l]}</b> ${LEVEL_HELP[l]}`).join('. ')}.</p>
     <ul class="coaches">${rows}</ul>
-    ${owner ? `<form class="addp" data-form="addcoach">
-      <input name="email" type="email" class="nm" placeholder="coach@example.com" autocomplete="off" autocapitalize="off">
-      <button class="primary">Add coach</button></form>` : '<p class="hint">Only the team\'s creator can change this list.</p>'}`;
+    ${admin ? `<form class="addcoach" data-form="addcoach">
+      <input name="email" type="email" placeholder="coach@example.com" autocomplete="off" autocapitalize="off">
+      ${levelSelect('name="level"', 'scorer')}
+      <button class="primary">Add</button></form>` : ''}`;
 }
 
 function accountHTML() {
@@ -168,81 +270,74 @@ function accountHTML() {
     body = `<p>To finish signing in, type the email address the link was sent to.</p>
       <form class="addp" data-form="finishlink"><input name="email" type="email" class="nm" placeholder="you@example.com" autocapitalize="off"><button class="primary">Sign in</button></form>`;
   } else if (!Cloud.user) {
-    body = `<p>Sign in to keep a team in the cloud. Every coach you add can log stats and see all the games, live, from their own phone. Without signing in, Hoop Tally keeps everything on this device only.</p>
+    body = `<p>Sign in to share teams. Every coach you add to a team can log stats and see its games, live, from their own phone. Teams you don't share stay on this device only.</p>
       <button class="big primary" data-act="google">Sign in with Google</button>
       <p class="hint center">or get a sign-in link by email</p>
       <form class="addp" data-form="emaillink"><input name="email" type="email" class="nm" placeholder="you@example.com" autocapitalize="off"><button>Email me a link</button></form>`;
   } else {
-    const teams = Cloud.teams.map((t) => `<li><button class="teamopt ${Cloud.teamId === t.id ? 'on' : ''}" data-act="pickteam" data-id="${t.id}">
-        <b>${esc(t.name)}</b><span>${t.owner === Cloud.myUid() ? 'yours' : 'coach'} · ${t.players.length} players · ${t.coaches.length} coach${t.coaches.length === 1 ? '' : 'es'}</span></button></li>`).join('');
-    const lp = local.team.players.length, lg = local.games.length;
-    body = `<p>Signed in as <b>${esc(Cloud.email)}</b> <button class="link" data-act="signout">Sign out</button></p>
-      <h2 class="sect">Your teams</h2>
-      <ul class="teams">${teams || (!Cloud.teamsLoaded ? '<li class="hint">Loading your teams…</li>' : '') || '<li class="hint">No shared teams yet. Create one below, or ask a team\'s creator to add your email as a coach.</li>'}
-        <li><button class="teamopt ${!Cloud.teamId ? 'on' : ''}" data-act="pickteam" data-id=""><b>This device only</b><span>not shared · ${lp} players · ${lg} games</span></button></li></ul>
-      <h2 class="sect">Create a shared team</h2>
-      <form data-form="createteam" class="createteam">
-        <input name="name" placeholder="Team name" value="${esc(local.team.name)}" maxlength="30">
-        ${lp ? `<label class="chk"><input type="checkbox" name="copy" checked> Copy this device's ${lp} players${lg ? ` and ${lg} game${lg === 1 ? '' : 's'}` : ''}</label>` : ''}
-        <button class="big primary">Create team</button>
-      </form>`;
+    const shared = Cloud.teams;
+    body = `<p>Signed in as <b>${esc(Cloud.email)}</b>.</p>
+      <p class="hint">${shared.length ? `You're on ${shared.length} shared team${shared.length === 1 ? '' : 's'}: ${shared.map((t) => `${esc(t.name)} (${LEVEL_NAMES[t.role]})`).join(', ')}.`
+        : 'You\'re not on any shared teams yet. Share one of your teams, or ask a team\'s admin to add your email.'}</p>
+      <button class="big" data-act="signout">Sign out</button>`;
   }
-  const err = Cloud.lastError === 'denied'
-    ? (Cloud.user ? `<p class="err">Your email (${esc(Cloud.email)}) isn't approved to create teams yet. Ask the app's owner to approve it, or ask a team's creator to add you as a coach.</p>` : '')
-    : Cloud.lastError ? `<p class="err">${esc(Cloud.lastError)}</p>` : '';
+  const err = Cloud.lastError && Cloud.lastError !== 'denied' ? `<p class="err">${esc(Cloud.lastError)}</p>` : '';
   return `<section class="roster account">
-    <header class="bar"><button class="back" data-act="home">‹ Done</button><h2>Coaches & sign-in</h2></header>
+    <header class="bar"><button class="back" data-act="home">‹ Done</button><h2>Sign-in</h2></header>
     ${err}${body}
   </section>`;
 }
 
 function gameHTML() {
+  const t = team();
   const g = game();
   const b = boxScore(g);
+  const score = canScore(t);
   const tabs = ['court', 'box', 'log'].map((t) =>
     `<button class="tab ${view.tab === t ? 'on' : ''}" data-act="tab" data-tab="${t}">${{ court: 'Court', box: 'Box score', log: 'Log' }[t]}</button>`).join('');
   let body = '';
-  if (view.tab === 'court') body = courtHTML(g, b);
+  if (view.tab === 'court') body = courtHTML(g, b, score);
   else if (view.tab === 'box') body = boxHTML(g, b);
   else body = logHTML(g);
   return `<section class="game">
     <div class="top">
       <header class="scorebar">
         <button class="back" data-act="home" title="All games">‹</button>
-        <div class="side us"><span class="tname">${esc(D().team.name)}</span><b>${b.us}</b></div>
+        <div class="side us"><span class="tname">${esc(t.name)}</span><b>${b.us}</b></div>
         <div class="side them"><b>${b.opp}</b><span class="tname">${esc(g.opponent)}</span></div>
-        <button class="undo" data-act="undo" ${myEvents(g).length ? '' : 'disabled'} title="Undo your last tap">↶</button>
+        ${score ? `<button class="undo" data-act="undo" ${myEvents(g).length ? '' : 'disabled'} title="Undo your last tap">↶</button>` : '<span class="viewonly">View only</span>'}
       </header>
-      <div class="oppbar"><span>${esc(g.opponent)} scored</span>
+      ${score ? `<div class="oppbar"><span>${esc(g.opponent)} scored</span>
         <button data-act="opp" data-pts="1">+1</button><button data-act="opp" data-pts="2">+2</button><button data-act="opp" data-pts="3">+3</button>
-      </div>
+      </div>` : ''}
       <nav class="tabs">${tabs}</nav>
-      ${view.tab === 'court' ? benchHTML(g, b) : ''}
+      ${view.tab === 'court' ? benchHTML(g, b, score) : ''}
     </div>
     ${body}
   </section>`;
 }
 
-function chip(p, b, where) {
+function chip(p, b, where, score) {
   const l = b.lines[p.id];
-  return `<div class="chip ${selected === p.id ? 'sel' : ''}" data-drag="${p.id}" data-pid="${p.id}" data-where="${where}">
+  return `<div class="chip ${selected === p.id ? 'sel' : ''}" ${score ? `data-drag="${p.id}"` : ''} data-pid="${p.id}" data-where="${where}">
     <span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}</span>${onFire(l) ? '<span class="mini">🔥</span>' : ''}${l.pts ? `<span class="mini">${l.pts}</span>` : ''}
   </div>`;
 }
 
-function benchHTML(g, b) {
+function benchHTML(g, b, score) {
   const bench = g.players.filter((p) => !g.floor.includes(p.id)).sort(byNumber);
   return `<div class="bench zone" data-zone="bench">
-    <div class="zlabel">Bench <span>drag onto the floor, or tap one then tap a floor player</span></div>
-    <div class="chips">${bench.map((p) => chip(p, b, 'bench')).join('') || '<span class="empty">Everyone is on the floor</span>'}</div>
+    <div class="zlabel">Bench ${score ? '<span>drag onto the floor, or tap one then tap a floor player</span>' : ''}</div>
+    <div class="chips">${bench.map((p) => chip(p, b, 'bench', score)).join('') || '<span class="empty">Everyone is on the floor</span>'}</div>
   </div>`;
 }
 
-function courtHTML(g, b) {
+function courtHTML(g, b, score) {
   const cards = g.floor.map((pid) => {
     const p = player(g, pid);
     const l = b.lines[pid];
     const btns = BUTTONS.map((t) => {
+      if (t === 'ft') return `<button class="st ft" data-act="ftpick" data-pid="${pid}">FT<small>Make/Miss</small></button>`;
       const s = STATS[t];
       const sub = s.kind === 'make' ? 'Make' : s.kind === 'miss' ? 'Miss' : '';
       const label = s.short || s.label;
@@ -250,31 +345,38 @@ function courtHTML(g, b) {
     }).join('');
     const bits = [`${l.pts} pts`];
     if (l.reb) bits.push(`${l.reb} reb`);
+    if (l.ast) bits.push(`${l.ast} ast`);
     if (l.tof) bits.push(`${l.tof} tof`);
     if (l.to) bits.push(`${l.to} to`);
     const hot = onFire(l);
     return `<div class="pcard ${hot ? 'fire' : ''}" data-pid="${pid}">
       ${hot ? '<div class="flames" aria-hidden="true"></div>' : ''}
-      <div class="phead ${selected === pid ? 'sel' : ''}" data-drag="${pid}" data-where="floor">
-        <span class="grip">⠿</span><span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}${hot ? ` <span class="hot" title="${l.streak} straight makes">🔥${l.streak}</span>` : ''}</span>
+      <div class="phead ${selected === pid ? 'sel' : ''}" ${score ? `data-drag="${pid}"` : ''} data-where="floor">
+        ${score ? '<span class="grip">⠿</span>' : ''}<span class="num">${esc(p.num)}</span><span class="nm">${esc(p.name)}${hot ? ` <span class="hot" title="${l.streak} straight makes">🔥${l.streak}</span>` : ''}</span>
         <span class="line">${bits.join(' · ')}</span><span class="pm ${l.pm > 0 ? 'pos' : l.pm < 0 ? 'neg' : ''}">${pmText(l.pm)}</span>
       </div>
-      <div class="btns">${btns}</div>
+      ${score ? `<div class="btns">${btns}</div>` : ''}
+      ${score && ftFor === pid ? `<div class="ftpop">
+        <span>Free throw</span>
+        <button class="st make" data-act="stat" data-type="ft_make" data-pid="${pid}">Make<small>+1</small></button>
+        <button class="st miss" data-act="stat" data-type="ft_miss" data-pid="${pid}">Miss</button>
+        <button class="del" data-act="ftcancel" title="Cancel">✕</button>
+      </div>` : ''}
       <div class="flash" data-flash="${pid}" aria-live="polite"></div>
     </div>`;
   }).join('');
-  const slots = Array.from({ length: FLOOR_MAX - g.floor.length }, () =>
-    '<div class="slot">Drag a player here</div>').join('');
+  const slots = score ? Array.from({ length: FLOOR_MAX - g.floor.length }, () =>
+    '<div class="slot">Drag a player here</div>').join('') : '';
   return `<div class="floor zone" data-zone="floor">
-    <div class="zlabel">On the floor <b class="cnt">${g.floor.length}/${FLOOR_MAX}</b><span>drag a name back to the bench to sub out</span></div>
+    <div class="zlabel">On the floor <b class="cnt">${g.floor.length}/${FLOOR_MAX}</b>${score ? '<span>drag a name back to the bench to sub out</span>' : ''}</div>
     <div class="cards">${cards}${slots}</div>
   </div>`;
 }
 
 function boxHTML(g, b) {
-  const head = ['#', 'Player', 'PTS', 'Paint', 'Out', '3PT', 'FT', 'REB', 'TIE', 'TO', 'TOF', '+/-'];
+  const head = ['#', 'Player', 'PTS', 'Paint', 'Out', '3PT', 'FT', 'REB', 'AST', 'TIE', 'TO', 'TOF', '+/-'];
   const cells = (l) => [l.pts, `${l.paint[0]}-${l.paint[1]}`, `${l.out[0]}-${l.out[1]}`, `${l.three[0]}-${l.three[1]}`,
-    `${l.ft[0]}-${l.ft[1]}`, l.reb, l.tieup, l.to, l.tof];
+    `${l.ft[0]}-${l.ft[1]}`, l.reb, l.ast, l.tieup, l.to, l.tof];
   const rows = [...g.players].sort(byNumber).map((p) => {
     const l = b.lines[p.id];
     const onFloor = g.floor.includes(p.id);
@@ -287,8 +389,8 @@ function boxHTML(g, b) {
       <tbody>${rows}</tbody>
       <tfoot>
         <tr><td></td><td class="pn">Team</td>${cells(t).map((c) => `<td>${c}</td>`).join('')}<td>${pmText(t.pm)}</td></tr>
-        <tr class="pctrow"><td></td><td class="pn">FG%</td><td></td><td>${pct(t.paint)}</td><td>${pct(t.out)}</td><td>${pct(t.three)}</td><td>${pct(t.ft)}</td><td colspan="5"></td></tr>
-        <tr><td></td><td class="pn">${esc(g.opponent)}</td><td>${b.opp}</td><td colspan="9"></td></tr>
+        <tr class="pctrow"><td></td><td class="pn">FG%</td><td></td><td>${pct(t.paint)}</td><td>${pct(t.out)}</td><td>${pct(t.three)}</td><td>${pct(t.ft)}</td><td colspan="6"></td></tr>
+        <tr><td></td><td class="pn">${esc(g.opponent)}</td><td>${b.opp}</td><td colspan="10"></td></tr>
       </tfoot>
     </table>
     <p class="hint">Out = every shot outside the paint, 3s included. +/- = points scored minus points allowed while the player was on the floor. Players on the floor now are highlighted.</p>
@@ -297,6 +399,7 @@ function boxHTML(g, b) {
 }
 
 function logHTML(g) {
+  const t = team();
   if (!evs(g).length) return '<p class="hint pad">Nothing yet. Stats you add show up here, newest first.</p>';
   const scores = runningScores(g);
   const name = (pid) => { const p = player(g, pid); return p ? `#${esc(p.num)} ${esc(p.name)}` : '?'; };
@@ -314,7 +417,8 @@ function logHTML(g) {
       const what = s.kind === 'count' ? s.label : `${s.label} ${s.kind}${s.kind === 'make' ? ` +${s.pts}` : ''}`;
       text = `${name(ev.pid)} · ${what}`;
     }
-    const who = isCloud() && ev.by && ev.by !== Cloud.email ? `<span class="by">${esc(ev.by.split('@')[0])}</span>` : '';
+    if (!canScore(t)) canDelete = false;
+    const who = t.cloud && ev.by && ev.by !== Cloud.email ? `<span class="by">${esc(ev.by.split('@')[0])}</span>` : '';
     return `<li class="${ev.type === 'opp' ? 'oppev' : ''}"><span class="sc">${scores[i][0]}–${scores[i][1]}</span><span class="tx">${text}${who}</span>${canDelete ? `<button class="del" data-act="delevent" data-id="${ev.id}" title="Delete">✕</button>` : ''}</li>`;
   }).reverse().join('');
   return `<ul class="log">${items}</ul>`;
@@ -347,7 +451,7 @@ function showFlash() {
 
 // Undo takes back your own last tap (in a shared game, not another coach's).
 function myEvents(g) {
-  return isCloud() ? evs(g).filter((e) => e.by === Cloud.email) : evs(g);
+  return team().cloud ? evs(g).filter((e) => e.by === Cloud.email) : evs(g);
 }
 
 // Move players between bench and floor. `ins` go onto the floor, `outs` come off.
@@ -413,14 +517,14 @@ function toast(msg) {
 
 function shareText(g) {
   const b = boxScore(g);
-  const lines = [`${D().team.name} ${b.us}, ${g.opponent} ${b.opp} (${g.date})`, ''];
-  lines.push('# Player: PTS | Paint | Out | 3PT | FT | REB TIE TO TOF | +/-');
+  const lines = [`${team().name} ${b.us}, ${g.opponent} ${b.opp} (${g.date})`, ''];
+  lines.push('# Player: PTS | Paint | Out | 3PT | FT | REB AST TIE TO TOF | +/-');
   for (const p of [...g.players].sort(byNumber)) {
     const l = b.lines[p.id];
-    lines.push(`${p.num} ${p.name}: ${l.pts} | ${l.paint.join('-')} | ${l.out.join('-')} | ${l.three.join('-')} | ${l.ft.join('-')} | ${l.reb} ${l.tieup} ${l.to} ${l.tof} | ${pmText(l.pm)}`);
+    lines.push(`${p.num} ${p.name}: ${l.pts} | ${l.paint.join('-')} | ${l.out.join('-')} | ${l.three.join('-')} | ${l.ft.join('-')} | ${l.reb} ${l.ast} ${l.tieup} ${l.to} ${l.tof} | ${pmText(l.pm)}`);
   }
   const t = b.team;
-  lines.push(`Team: ${t.pts} | ${t.paint.join('-')} | ${t.out.join('-')} | ${t.three.join('-')} | ${t.ft.join('-')} | ${t.reb} ${t.tieup} ${t.to} ${t.tof}`);
+  lines.push(`Team: ${t.pts} | ${t.paint.join('-')} | ${t.out.join('-')} | ${t.three.join('-')} | ${t.ft.join('-')} | ${t.reb} ${t.ast} ${t.tieup} ${t.to} ${t.tof}`);
   return lines.join('\n');
 }
 
@@ -445,8 +549,9 @@ function exportData() {
 function importData(file) {
   file.text().then((txt) => {
     const d = JSON.parse(txt);
-    if (!d.team || !Array.isArray(d.games)) throw new Error('bad');
-    local = d; save(); render(); toast('Restored');
+    if (!(d.team || Array.isArray(d.teams)) || !Array.isArray(d.games)) throw new Error('bad');
+    localStorage.setItem(KEY, txt);
+    local = load(); save(); go('home'); toast('Restored');
   }).catch(() => toast('That file is not a Hoop Tally backup'));
 }
 
@@ -467,28 +572,44 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (!btn || btn.tagName === 'INPUT') return;
   const act = btn.dataset.act;
+  const t = team();
   const g = game();
   switch (act) {
     case 'home': return go('home');
-    case 'roster': return go('roster');
+    case 'team': return go('team', { teamId: btn.dataset.id });
     case 'account': Cloud.clearError(); return go('account');
     case 'google':
       Cloud.signInWithGoogle().catch((err) => { if (err.code !== 'auth/popup-closed-by-user') toast('Sign-in failed: ' + (err.code || err)); });
       return;
-    case 'signout': Cloud.signOut(); return render();
-    case 'pickteam': Cloud.selectTeam(btn.dataset.id || null); return go('home');
-    case 'delcoach':
-      Cloud.store.setCoaches(D().team.coaches.filter((e) => e !== btn.dataset.email)); return;
-    case 'open': return go('game', { gameId: btn.dataset.id, tab: 'court' });
+    case 'signout': Cloud.signOut(); return go('home');
+    case 'open': return go('game', { teamId: btn.dataset.team, gameId: btn.dataset.id, tab: 'court' });
     case 'tab': view.tab = btn.dataset.tab; selected = null; return render();
-    case 'delgame':
+    case 'delgame': {
       if (!confirmTap('g' + btn.dataset.id, btn)) return;
-      Promise.resolve(S().deleteGame(btn.dataset.id)).catch((err) => toast('Could not delete: ' + (err.code || err)));
+      const gt = teamById(btn.dataset.team);
+      Promise.resolve(S(gt).deleteGame(btn.dataset.id)).catch((err) => toast('Could not delete: ' + (err.code || err)));
       return render();
+    }
+    case 'delteam': {
+      if (!confirmTap('t' + t.id, btn)) return;
+      Promise.resolve(S(t).deleteTeam()).then(() => toast('Team deleted'))
+        .catch((err) => toast('Could not delete: ' + (err.code || err)));
+      return go('home');
+    }
+    case 'shareteam': return shareTeam(t, btn);
     case 'delplayer':
-      S().setPlayers(D().team.players.filter((p) => p.id !== btn.dataset.id)); return render();
+      S().removePlayer(t.players.find((p) => p.id === btn.dataset.id)); return render();
+    case 'delcoach': {
+      const roles = { ...t.roles };
+      delete roles[btn.dataset.email];
+      S().setRoles(roles);
+      return;
+    }
+    case 'ftpick': ftFor = ftFor === btn.dataset.pid ? null : btn.dataset.pid; return render();
+    case 'ftcancel': ftFor = null; return render();
     case 'stat': {
       const { type, pid } = btn.dataset;
+      ftFor = null;
       addEvent({ type, pid });
       render();
       const s = STATS[type];
@@ -508,44 +629,88 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// Move a device team (roster and games) into the cloud so coaches can be added.
+function shareTeam(t, btn) {
+  btn.disabled = true; btn.textContent = 'Sharing…';
+  const games = local.games.filter((g) => g.teamId === t.id);
+  Cloud.createTeam(t.name, t.players, games)
+    .then((id) => {
+      deviceStore(t.id).deleteTeam();
+      toast('Shared. Add coaches below.');
+      go('team', { teamId: id });
+    })
+    .catch((err) => {
+      btn.disabled = false; btn.textContent = 'Share this team';
+      toast(err.code === 'permission-denied' ? 'Your email isn\'t approved to share teams yet. Ask the app\'s owner.' : 'Could not share: ' + (err.code || err));
+    });
+}
+
 document.addEventListener('change', (e) => {
   if (e.target.dataset.act === 'import' && e.target.files[0]) importData(e.target.files[0]);
 });
 
-// Roster edits save when you leave the box (or press Enter).
+// Roster and coach-level edits save when you leave the box (or press Enter).
 document.addEventListener('change', (e) => {
+  const t = team();
+  if (!t || view.screen !== 'team') return;
+  if (e.target.dataset.role) {
+    S().setRoles({ ...t.roles, [e.target.dataset.role]: e.target.value });
+    return;
+  }
   const f = e.target.dataset.field;
   if (!f) return;
-  if (f === 'teamname') S().setTeamName(e.target.value);
+  if (f === 'teamname') S().setTeamName(e.target.value.trim() || t.name);
   else {
     const id = e.target.closest('.rrow').dataset.id;
-    S().setPlayers(D().team.players.map((p) => (p.id === id ? { ...p, [f]: e.target.value } : p)));
+    S().setPlayers(t.players.map((p) => (p.id === id ? { ...p, [f]: e.target.value } : p)));
   }
 });
 
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
+  const t = team();
   if (form.dataset.form === 'addplayer') {
     const name = form.name.value.trim();
     if (!name) return form.name.focus();
-    S().setPlayers([...D().team.players, { id: uid(), num: form.num.value.trim(), name }]);
+    S().addPlayer({ id: uid(), num: form.num.value.trim(), name });
+    form.reset();
     render();
     $('.addp .num').focus();
+  } else if (form.dataset.form === 'addteam') {
+    const name = form.name.value.trim();
+    if (!name) return form.name.focus();
+    if (form.shared && form.shared.checked) {
+      const btn = form.querySelector('button');
+      btn.disabled = true; btn.textContent = 'Adding…';
+      Cloud.createTeam(name)
+        .then((id) => go('team', { teamId: id }))
+        .catch((err) => {
+          btn.disabled = false; btn.textContent = 'Add team';
+          toast(err.code === 'permission-denied' ? 'Your email isn\'t approved to create shared teams yet. Untick "Share" to keep it on this device.' : 'Could not add: ' + (err.code || err));
+        });
+    } else {
+      const id = uid();
+      local.teams.push({ id, name, players: [] }); save();
+      go('team', { teamId: id });
+    }
   } else if (form.dataset.form === 'newgame') {
+    const gt = teamById(form.team.value);
+    if (!gt) return;
+    localStorage.setItem('hoop-tally-last-team', gt.id);
     const opponent = form.opp.value.trim() || 'Opponent';
     const date = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const g = {
       id: uid(), created: Date.now(), date, opponent,
-      players: D().team.players.map((p) => ({ ...p })), // this game's own copy of the roster
+      players: gt.players.map((p) => ({ ...p })), // this game's own copy of the roster
       floor: [], events: [],
     };
-    S().newGame(g);
-    go('game', { gameId: g.id, tab: 'court' });
+    S(gt).newGame(g);
+    go('game', { teamId: gt.id, gameId: g.id, tab: 'court' });
   } else if (form.dataset.form === 'addcoach') {
     const addr = form.email.value.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) return toast('That doesn\'t look like an email address');
-    if (!D().team.coaches.includes(addr)) Cloud.store.setCoaches([...D().team.coaches, addr]);
+    S().setRoles({ ...t.roles, [addr]: form.level.value });
     form.reset();
   } else if (form.dataset.form === 'emaillink') {
     const addr = form.email.value.trim();
@@ -556,17 +721,6 @@ document.addEventListener('submit', (e) => {
   } else if (form.dataset.form === 'finishlink') {
     Cloud.finishEmailLink(form.email.value.trim()).then(render)
       .catch((err) => toast('Could not sign in: ' + (err.code || err)));
-  } else if (form.dataset.form === 'createteam') {
-    const name = form.name.value.trim() || 'My Team';
-    const copy = form.copy && form.copy.checked;
-    const btn = form.querySelector('button');
-    btn.disabled = true; btn.textContent = 'Creating…';
-    Cloud.createTeam(name, copy ? local.team.players : [], copy ? local.games : [])
-      .then(() => { toast('Team created'); go('roster'); })
-      .catch((err) => {
-        btn.disabled = false; btn.textContent = 'Create team';
-        toast(err.code === 'permission-denied' ? 'Your email isn\'t approved to create teams yet' : 'Could not create: ' + (err.code || err));
-      });
   }
 });
 
