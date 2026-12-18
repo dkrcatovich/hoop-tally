@@ -1,0 +1,66 @@
+rules_version = '2';
+
+// Firestore security rules for ALL of DK's games (one Firebase project, one rules file).
+// Paste this whole file into Firebase console > Firestore Database > Rules, then Publish.
+// It replaces what's there, so keep every game's section in this one file.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function myEmail() { return request.auth.token.email.lower(); }
+
+    // Approved = the email is in the `approved` collection (doc ID = lowercase email),
+    // which DK edits in the Firebase console.
+    function approved() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/approved/$(myEmail()));
+    }
+
+    // ---------- Card Table and other single-player games ----------
+    // One record per player, holding stats for each game (apps.cardTable, ...).
+    match /players/{uid} {
+      allow read: if approved() && request.auth.uid == uid;
+      allow write: if approved() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'apps', 'updated']);
+    }
+
+    // The approved list is managed by DK in the Firebase console only.
+    match /approved/{email} {
+      allow read, write: if false;
+    }
+
+    // ---------- Hoop Tally: shared basketball teams ----------
+    // A team lists its coaches by email. Any coach can read and log everything for the team.
+    // Only approved emails can create a team; only the team's creator (owner) can change
+    // the coach list or delete the team.
+    function isCoach(team) { return signedIn() && myEmail() in team.coaches; }
+    function coachOf(teamId) {
+      return isCoach(get(/databases/$(database)/documents/hoopTeams/$(teamId)).data);
+    }
+
+    match /hoopTeams/{teamId} {
+      allow read: if isCoach(resource.data);
+      allow create: if approved()
+        && request.resource.data.owner == request.auth.uid
+        && myEmail() in request.resource.data.coaches
+        && request.resource.data.coaches is list
+        && request.resource.data.coaches.size() <= 30;
+      allow update: if isCoach(resource.data)
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.coaches.size() <= 30
+        && (request.auth.uid == resource.data.owner
+            || request.resource.data.coaches == resource.data.coaches);
+      allow delete: if signedIn() && request.auth.uid == resource.data.owner;
+
+      match /games/{gameId} {
+        allow read, write: if coachOf(teamId);
+        match /events/{eventId} {
+          allow read, write: if coachOf(teamId);
+        }
+      }
+    }
+  }
+}
