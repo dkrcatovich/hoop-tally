@@ -307,8 +307,8 @@ function gameHTML() {
         <div class="side them"><b>${b.opp}</b><span class="tname">${esc(g.opponent)}</span></div>
         ${score ? `<button class="undo" data-act="undo" ${myEvents(g).length ? '' : 'disabled'} title="Undo your last tap">↶</button>` : '<span class="viewonly">View only</span>'}
       </header>
-      ${score ? `<div class="oppbar"><span>${esc(g.opponent)} scored</span>
-        <button data-act="opp" data-pts="1">+1</button><button data-act="opp" data-pts="2">+2</button><button data-act="opp" data-pts="3">+3</button>
+      ${score ? `<div class="oppbar"><span>${esc(g.opponent)}</span>
+        <button data-act="opp" data-pts="1">+1</button><button data-act="opp" data-pts="2">+2</button><button data-act="opp" data-pts="3">+3</button><button class="oppreb" data-act="oppreb" title="Opponent rebound">REB${b.oppReb ? ` <small>${b.oppReb}</small>` : ''}</button>
       </div>` : ''}
       <nav class="tabs">${tabs}</nav>
       ${view.tab === 'court' ? benchHTML(g, b, score) : ''}
@@ -390,7 +390,7 @@ function boxHTML(g, b) {
       <tfoot>
         <tr><td></td><td class="pn">Team</td>${cells(t).map((c) => `<td>${c}</td>`).join('')}<td>${pmText(t.pm)}</td></tr>
         <tr class="pctrow"><td></td><td class="pn">FG%</td><td></td><td>${pct(t.paint)}</td><td>${pct(t.out)}</td><td>${pct(t.three)}</td><td>${pct(t.ft)}</td><td colspan="6"></td></tr>
-        <tr><td></td><td class="pn">${esc(g.opponent)}</td><td>${b.opp}</td><td colspan="10"></td></tr>
+        <tr><td></td><td class="pn">${esc(g.opponent)}</td><td>${b.opp}</td><td colspan="4"></td><td>${b.oppReb}</td><td colspan="5"></td></tr>
       </tfoot>
     </table>
     <p class="hint">Out = every shot outside the paint, 3s included. +/- = points scored minus points allowed while the player was on the floor. Players on the floor now are highlighted.</p>
@@ -407,6 +407,7 @@ function logHTML(g) {
     let text;
     let canDelete = true;
     if (ev.type === 'opp') text = `${esc(g.opponent)} +${ev.pts}`;
+    else if (ev.type === 'opp_reb') text = `${esc(g.opponent)} rebound`;
     else if (ev.type === 'sub') {
       canDelete = false;
       const ins = ev.in.map(name).join(', ');
@@ -419,7 +420,7 @@ function logHTML(g) {
     }
     if (!canScore(t)) canDelete = false;
     const who = t.cloud && ev.by && ev.by !== Cloud.email ? `<span class="by">${esc(ev.by.split('@')[0])}</span>` : '';
-    return `<li class="${ev.type === 'opp' ? 'oppev' : ''}"><span class="sc">${scores[i][0]}–${scores[i][1]}</span><span class="tx">${text}${who}</span>${canDelete ? `<button class="del" data-act="delevent" data-id="${ev.id}" title="Delete">✕</button>` : ''}</li>`;
+    return `<li class="${ev.type === 'opp' || ev.type === 'opp_reb' ? 'oppev' : ''}"><span class="sc">${scores[i][0]}–${scores[i][1]}</span><span class="tx">${text}${who}</span>${canDelete ? `<button class="del" data-act="delevent" data-id="${ev.id}" title="Delete">✕</button>` : ''}</li>`;
   }).reverse().join('');
   return `<ul class="log">${items}</ul>`;
 }
@@ -501,6 +502,7 @@ function undo() {
 
 function describe(g, ev) {
   if (ev.type === 'opp') return `${g.opponent} +${ev.pts}`;
+  if (ev.type === 'opp_reb') return `${g.opponent} rebound`;
   if (ev.type === 'sub') return 'substitution';
   const p = player(g, ev.pid);
   const s = STATS[ev.type];
@@ -525,6 +527,7 @@ function shareText(g) {
   }
   const t = b.team;
   lines.push(`Team: ${t.pts} | ${t.paint.join('-')} | ${t.out.join('-')} | ${t.three.join('-')} | ${t.ft.join('-')} | ${t.reb} ${t.ast} ${t.tieup} ${t.to} ${t.tof}`);
+  lines.push(`${g.opponent}: ${b.opp} pts, ${b.oppReb} reb`);
   return lines.join('\n');
 }
 
@@ -617,6 +620,7 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'opp': addEvent({ type: 'opp', pts: +btn.dataset.pts }); return render();
+    case 'oppreb': addEvent({ type: 'opp_reb' }); toast(`${g.opponent} rebound`); return render();
     case 'undo': undo(); return render();
     case 'delevent': {
       if (!confirmTap('e' + btn.dataset.id, btn)) return;

@@ -41,6 +41,10 @@ assert.strictEqual(b.lines.d.to, 1);
 assert.strictEqual(b.lines.e.tieup, 1);
 assert.strictEqual(b.team.pts, 6);
 assert.strictEqual(b.team.pm, 1);
+const withOppReb = boxScore({ players, events: [...g.events, { type: 'opp_reb', floor: five }] });
+assert.strictEqual(withOppReb.oppReb, 1);
+assert.strictEqual(withOppReb.opp, 5, 'opponent rebound adds no points');
+assert.strictEqual(withOppReb.team.reb, 1, 'our rebounds unchanged');
 assert.deepStrictEqual(runningScores(g).at(-1), [6, 5]);
 // On fire: 3 made field goals in a row; FTs neither count nor break it; a miss ends it.
 const fireGame = (types) => ({ players, events: types.map((type) => ({ type, pid: 'a', floor: five })) });

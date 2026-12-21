@@ -248,3 +248,5 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 }
 .ftpop > span { font-weight: 700; color: #f3dca0; padding: 0 4px; }
 .ftpop .st { min-height: 52px; font-size: 17px; }
+.oppbar .oppreb { background: #3a3550; color: #d9d2ff; margin-left: 6px; }
+.oppbar .oppreb small { opacity: .75; font-weight: 400; }

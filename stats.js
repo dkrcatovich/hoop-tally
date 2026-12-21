@@ -62,14 +62,15 @@ function applyStat(line, type) {
 }
 
 // Build the box score for a game. Like a Python function returning a dict:
-// { lines: {playerId: line}, team: line, us, opp }
+// { lines: {playerId: line}, team: line, us, opp, oppReb }
 function boxScore(game) {
   const lines = {};
   for (const p of game.players) lines[p.id] = emptyLine();
   const team = emptyLine();
-  let us = 0, opp = 0;
+  let us = 0, opp = 0, oppReb = 0;
   for (const ev of game.events || []) {
     if (ev.type === 'sub') continue;
+    if (ev.type === 'opp_reb') { oppReb += 1; continue; }
     const swing = eventPoints(ev);
     if (swing > 0) us += swing;
     if (swing < 0) opp -= swing;
@@ -83,7 +84,7 @@ function boxScore(game) {
     }
   }
   team.pm = us - opp;
-  return { lines, team, us, opp };
+  return { lines, team, us, opp, oppReb };
 }
 
 // Running score after each event, for the play-by-play log.
